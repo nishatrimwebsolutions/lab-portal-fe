@@ -172,7 +172,7 @@ export function buildTestClinicalNotes(
     sections.push(["INTERPRETATION:", ...paramLines].join("\n"));
   }
   for (const item of schema.interpretations ?? []) {
-    const lines = [`${item.heading.toUpperCase()}:`, item.content];
+    const lines = [`${item.heading.toUpperCase()}:`, ...(item.content ? [item.content] : [])];
     if (item.table) {
       lines.push(item.table.headers.join(" | "), ...item.table.rows.map((row) => row.join(" | ")));
     }
@@ -398,38 +398,46 @@ export const STANDARD_TEST_CATALOG: readonly TestDefinition[] = [
     code: "URINE",
     name: "Urine Routine & Microscopic Examination",
     department: "Clinical Pathology",
-    sampleType: "Clean Catch Midstream Urine",
+    sampleType: "Midstream Urine (Clean Catch)",
     standardPrice: 250,
     guidelinesRef: "European Confederation of Laboratory Medicine (ECLM)",
     parameters: [
-      { id: "u_color", name: "Colour", unit: "Visual", referenceRange: "Pale Yellow", method: "Physical Examination", defaultValue: "Pale Yellow", options: ["Pale Yellow", "Yellow", "Dark Yellow", "Amber", "Red / Turbid"] },
-      { id: "u_app", name: "Appearance", unit: "Visual", referenceRange: "Clear", method: "Physical Examination", defaultValue: "Clear", options: ["Clear", "Hazy", "Cloudy", "Turbid"] },
-      { id: "u_sg", name: "Specific Gravity", unit: "Ratio", min: 1.001, max: 1.035, referenceRange: "1.001 - 1.035", method: "Dipstick-Ion Exchange", machine: "URIPLUS 600", defaultValue: "1.018" },
-      { id: "u_ph", name: "pH", unit: "pH", min: 4.5, max: 7.5, referenceRange: "4.5 - 7.5", method: "Dipstick-Double Indicator", machine: "URIPLUS 600", defaultValue: "6.0" },
-      { id: "u_prot", name: "Urine Protein / Albumin", unit: "Dipstick", referenceRange: "Negative", method: "Dipstick-Bromophenol Blue", machine: "URIPLUS 600", defaultValue: "Negative", options: ["Negative", "Trace", "1+ (30 mg/dL)", "2+ (100 mg/dL)", "3+ (300 mg/dL)"] },
-      { id: "u_glu", name: "Urine Glucose", unit: "Dipstick", referenceRange: "Negative", method: "Dipstick-Glucose Oxidase", machine: "URIPLUS 600", defaultValue: "Negative", options: ["Negative", "Trace", "1+", "2+", "3+"] },
-      { id: "u_ket", name: "Ketones", unit: "Dipstick", referenceRange: "Negative", method: "Dipstick-Nitroprusside", machine: "URIPLUS 600", defaultValue: "Negative", options: ["Negative", "Trace", "Positive"] },
-      { id: "u_bili", name: "Bilirubin", unit: "Dipstick", referenceRange: "Negative", method: "Dipstick-Ehrlichs", machine: "URIPLUS 600", defaultValue: "Negative", options: ["Negative", "Positive"] },
-      { id: "u_uro", name: "Urobilinogen", unit: "Dipstick", referenceRange: "Normal", method: "Dipstick-Ehrlichs", machine: "URIPLUS 600", defaultValue: "Normal", options: ["Normal", "Elevated"] },
-      { id: "u_nit", name: "Nitrite", unit: "Dipstick", referenceRange: "Negative", method: "Dipstick-Griess", machine: "URIPLUS 600", defaultValue: "Negative", options: ["Negative", "Positive"] },
-      { id: "u_bld", name: "Blood / Hemoglobin", unit: "Dipstick", referenceRange: "Nil", method: "Dipstick-Peroxidase", machine: "URIPLUS 600", defaultValue: "Nil", options: ["Nil", "Trace", "Moderate", "Large"] },
-      { id: "u_pus", name: "Pus Cells (Leucocytes)", unit: "/HPF", min: 0, max: 5, referenceRange: "0 - 5", method: "Microscopic Examination", defaultValue: "1-2" },
-      { id: "u_epi", name: "Epithelial Cells", unit: "/HPF", min: 0, max: 5, referenceRange: "0 - 5", method: "Microscopic Examination", defaultValue: "1-2" },
-      { id: "u_rbc", name: "RBCs", unit: "/HPF", referenceRange: "Nil", method: "Microscopic Examination", defaultValue: "Nil" },
-      { id: "u_casts", name: "Casts", unit: "/LPF", referenceRange: "Nil", method: "Microscopic Examination", defaultValue: "Nil" },
-      { id: "u_cryst", name: "Crystals", unit: "/HPF", referenceRange: "Nil", method: "Microscopic Examination", defaultValue: "Nil" },
-      { id: "u_bac", name: "Bacteria", unit: "/HPF", referenceRange: "Absent", method: "Microscopic Examination", defaultValue: "Absent", options: ["Absent", "Few", "Moderate", "Many"] },
+      { id: "u_physical_heading", name: "PHYSICAL EXAMINATION", unit: "", referenceRange: "HEADING", method: "", defaultValue: "", isHeading: true },
+      { id: "u_color", name: "Colour", unit: "", referenceRange: "Pale Yellow to Yellow", method: "", defaultValue: "Pale Yellow", options: ["Pale Yellow", "Yellow", "Dark Yellow", "Amber", "Red / Turbid"] },
+      { id: "u_app", name: "Appearance", unit: "", referenceRange: "Clear", method: "", defaultValue: "Clear", options: ["Clear", "Hazy", "Cloudy", "Turbid"] },
+      { id: "u_vol", name: "Volume", unit: "mL", referenceRange: "As submitted", method: "", defaultValue: "" },
+      { id: "u_sg", name: "Specific Gravity", unit: "", min: 1.005, max: 1.030, referenceRange: "1.005 - 1.030", method: "", machine: "URIPLUS 600", defaultValue: "1.018" },
+      { id: "u_ph", name: "pH (Reaction)", unit: "", min: 4.5, max: 8.0, referenceRange: "4.5 - 8.0", method: "", machine: "URIPLUS 600", defaultValue: "6.0" },
+      { id: "u_chemical_heading", name: "CHEMICAL EXAMINATION (DIPSTICK - URIPLUS 600)", unit: "", referenceRange: "HEADING", method: "", defaultValue: "", isHeading: true },
+      { id: "u_prot", name: "Protein (Albumin)", unit: "mg/dL", referenceRange: "Negative", method: "", machine: "URIPLUS 600", defaultValue: "Negative", options: ["Negative", "Trace", "1+ (30 mg/dL)", "2+ (100 mg/dL)", "3+ (300 mg/dL)"] },
+      { id: "u_glu", name: "Glucose", unit: "mg/dL", referenceRange: "Negative", method: "", machine: "URIPLUS 600", defaultValue: "Negative", options: ["Negative", "Trace", "1+", "2+", "3+"] },
+      { id: "u_ket", name: "Ketone Bodies", unit: "mg/dL", referenceRange: "Negative", method: "", machine: "URIPLUS 600", defaultValue: "Negative", options: ["Negative", "Trace", "Positive"] },
+      { id: "u_bili", name: "Bilirubin", unit: "mg/dL", referenceRange: "Negative", method: "", machine: "URIPLUS 600", defaultValue: "Negative", options: ["Negative", "Positive"] },
+      { id: "u_uro", name: "Urobilinogen", unit: "mg/dL", referenceRange: "Normal / Trace", method: "", machine: "URIPLUS 600", defaultValue: "Normal", options: ["Normal", "Trace", "Increased"] },
+      { id: "u_bld", name: "Blood / Hemoglobin", unit: "", referenceRange: "Negative", method: "", machine: "URIPLUS 600", defaultValue: "Negative", options: ["Negative", "Trace", "Moderate", "Large"] },
+      { id: "u_nit", name: "Nitrite", unit: "", referenceRange: "Negative", method: "", machine: "URIPLUS 600", defaultValue: "Negative", options: ["Negative", "Positive"] },
+      { id: "u_le", name: "Leukocyte Esterase", unit: "", referenceRange: "Negative", method: "", machine: "URIPLUS 600", defaultValue: "Negative", options: ["Negative", "Trace", "Positive"] },
+      { id: "u_microscopic_heading", name: "MICROSCOPIC EXAMINATION", unit: "", referenceRange: "HEADING", method: "", defaultValue: "", isHeading: true },
+      { id: "u_pus", name: "Pus Cells (WBCs)", unit: "/HPF", min: 0, max: 5, referenceRange: "0 - 5", method: "", defaultValue: "1-2" },
+      { id: "u_epi", name: "Epithelial Cells", unit: "/HPF", min: 0, max: 5, referenceRange: "0 - 5", method: "", defaultValue: "1-2" },
+      { id: "u_rbc", name: "RBCs", unit: "/HPF", min: 0, max: 2, referenceRange: "0 - 2", method: "", defaultValue: "Nil" },
+      { id: "u_casts", name: "Casts", unit: "/LPF", referenceRange: "Nil / Occasional Hyaline Casts", method: "", defaultValue: "Nil" },
+      { id: "u_cryst", name: "Crystals", unit: "", referenceRange: "Nil / Occasional", method: "", defaultValue: "Nil" },
+      { id: "u_bac", name: "Bacteria", unit: "", referenceRange: "Nil / Not Seen", method: "", defaultValue: "Not Seen", options: ["Not Seen", "Few", "Moderate", "Many"] },
+      { id: "u_yeast", name: "Yeast Cells", unit: "", referenceRange: "Nil / Not Seen", method: "", defaultValue: "Not Seen" },
+      { id: "u_mucus", name: "Mucus Threads", unit: "", referenceRange: "Nil / Occasional", method: "", defaultValue: "Nil" },
+      { id: "u_trich", name: "Trichomonas vaginalis", unit: "", referenceRange: "Not Seen", method: "", defaultValue: "Not Seen" },
+      { id: "u_amorph", name: "Amorphous Deposits", unit: "", referenceRange: "Nil / Occasional", method: "", defaultValue: "Nil" },
     ],
+    // Lab-supplied pathological notes (24 Nov 2026), condensed so the 26-row report still fits one A4 page.
     interpretations: [
       {
-        heading: "Urine Routine Microscopic Evaluation",
-        content: "Microscopic examination of centrifugal sediment reveals normal physiological cellular components without significant bacteriuria, casts, or crystal precipitation."
-      }
+        heading: "Pathological Notes",
+        content:
+          "Physical Examination: Colour, appearance, specific gravity and pH indicate hydration status, urine concentration and urinary characteristics.\nChemical Examination: Protein, glucose, ketones, blood, bilirubin and other constituents may indicate metabolic, hepatic or renal abnormalities.\nMicroscopic Examination: Increased pus cells, RBCs, casts, crystals, bacteria or yeast cells should be interpreted with clinical findings.\nClinical Correlation: Urine culture and sensitivity may be advised in patients with suspected urinary tract infection, particularly when significant pyuria or bacteriuria is present.",
+      },
     ],
-    remarks: [
-      "1. Fresh early morning mid-stream specimen collected in sterile container.",
-      "2. Dipstick automated optical reflectance with manual microscopy validation."
-    ]
+    prefillClinicalNotes: true,
   },
   {
     code: "ELECTROLYTES",

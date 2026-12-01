@@ -1,4 +1,5 @@
-import type { ParameterDefinition, TestDefinition } from "./test-parameter-definitions";
+import type { ParameterDefinition, TestDefinition, TestInterpretation } from "./test-parameter-definitions";
+import { LAB_FORMAT_TESTS } from "./lab-format-tests";
 
 /**
  * Single-analyte report templates taken from the lab's "BL Diagnostics – Complete Pathology Master Reference Guide"
@@ -18,15 +19,21 @@ export interface GuideParameter extends Omit<ParameterDefinition, "referenceRang
   sexRanges?: { male: SexRange; female: SexRange };
 }
 
-interface GuideTest {
+export interface GuideTest {
   codes: readonly string[];
+  /** For tests without a fixed Test Master code: matched against the lookup key (code + master name). */
+  nameMatch?: RegExp;
   name: string;
   department: string;
   sampleType: string;
   method?: string;
   parameters: readonly GuideParameter[];
-  interpretation: string;
+  interpretation?: string;
+  /** Sections (optionally with a table) used instead of `interpretation`. */
+  interpretations?: readonly TestInterpretation[];
   note?: string;
+  /** Notes used instead of `note`. */
+  remarks?: readonly string[];
 }
 
 const param = (id: string, name: string, unit: string, referenceRange: string, min?: number, max?: number): GuideParameter => ({
@@ -86,7 +93,6 @@ const GUIDE_TESTS: readonly GuideTest[] = [
   { codes: ["BC096"], name: "FERRITIN", department: "Immunology", sampleType: "Serum", method: "Immunoassay", parameters: [sexParam("ferritin", "FERRITIN", "ng/mL", { text: "30 - 400", min: 30, max: 400 }, { text: "15 - 150", min: 15, max: 150 })], interpretation: "Low strongly supports depleted iron stores; high may suggest iron overload.", note: "Ferritin is an acute-phase reactant. A normal or high ferritin does not always exclude iron deficiency, particularly during inflammation or chronic disease." },
   { codes: ["BC200", "ELISA-B12"], name: "VITAMIN B12", department: "Immunology", sampleType: "Serum", method: "Immunoassay", parameters: [param("vit_b12", "VITAMIN B12", "pg/mL", "200 - 946", 200, 946)], interpretation: "Low may indicate deficiency; borderline results may need further assessment." },
   { codes: ["BC102"], name: "FOLATE (FOLIC ACID) - SERUM", department: "Immunology", sampleType: "Serum", method: "Immunoassay", parameters: [param("folate", "FOLATE (SERUM)", "ng/mL", "> 4.0", 4.0)], interpretation: "Low may indicate folate deficiency; assay-specific interval applies." },
-  { codes: ["BC264", "BC368", "ELISA-VITD"], name: "VITAMIN D 25-HYDROXY", department: "Immunology", sampleType: "Serum", method: "Immunoassay", parameters: [param("vit_d25", "25-OH VITAMIN D", "ng/mL", "Deficient: < 12\nInadequate: 12 - 19\nSufficient: 20 - 100", 20, 100)], interpretation: "Interpret with clinical context and applicable guidance." },
   { codes: ["BC268"], name: "VITAMIN D 1,25-DIHYDROXY", department: "Immunology", sampleType: "Serum", method: "Immunoassay", parameters: [param("vit_d125", "1,25-DIHYDROXY VITAMIN D", "pg/mL", "")], interpretation: "Not the usual screening test for vitamin D stores. Assay-specific interval applies." },
 
   // Coagulation
@@ -134,7 +140,7 @@ const GUIDE_TESTS: readonly GuideTest[] = [
   { codes: ["ES090", "ES091", "ES093"], name: "HERPES SIMPLEX VIRUS IgM", department: "Serology", sampleType: "Serum", method: "Immunoassay", parameters: [qualitative("hsv_igm", "HSV IgM", "Negative")], interpretation: "Poor specificity for distinguishing recent infection; generally not recommended for routine diagnosis." },
 
   // Autoimmune and allergy
-  { codes: ["ES022", "ES021"], name: "ANTI NUCLEAR ANTIBODY (ANA)", department: "Serology", sampleType: "Serum", method: "IFA (HEp-2) / Immunoassay", parameters: [qualitative("ana", "ANA", "Negative")], interpretation: "Positive may support lupus or another autoimmune disease; positive results can also occur in healthy people. Report titre and pattern when applicable.", note: AUTOIMMUNE_NOTE },
+  { codes: ["ES022"], name: "ANTI NUCLEAR ANTIBODY (ANA)", department: "Serology", sampleType: "Serum", method: "IFA (HEp-2) / Immunoassay", parameters: [qualitative("ana", "ANA", "Negative")], interpretation: "Positive may support lupus or another autoimmune disease; positive results can also occur in healthy people. Report titre and pattern when applicable.", note: AUTOIMMUNE_NOTE },
   { codes: ["ES142"], name: "ANTI-Sm ANTIBODY", department: "Serology", sampleType: "Serum", method: "Immunoassay", parameters: [qualitative("anti_sm", "ANTI-Sm", "Negative")], interpretation: "Positive is relatively specific for SLE.", note: AUTOIMMUNE_NOTE },
   { codes: ["ES143", "ES156"], name: "ANTI-RNP ANTIBODY", department: "Serology", sampleType: "Serum", method: "Immunoassay", parameters: [qualitative("anti_rnp", "ANTI-RNP", "Negative")], interpretation: "May occur in mixed connective tissue disease and SLE.", note: AUTOIMMUNE_NOTE },
   { codes: ["ES140"], name: "ANTI-Scl-70 ANTIBODY", department: "Serology", sampleType: "Serum", method: "Immunoassay", parameters: [qualitative("anti_scl70", "ANTI-Scl-70", "Negative")], interpretation: "Associated with systemic sclerosis.", note: AUTOIMMUNE_NOTE },
@@ -151,7 +157,6 @@ const GUIDE_TESTS: readonly GuideTest[] = [
   { codes: ["BC134", "ELISA-LH"], name: "LH (LUTEINIZING HORMONE)", department: "Immunology", sampleType: "Serum", method: "CLIA / ELISA", parameters: [sexParam("lh", "LH", "mIU/mL", { text: "1.7 - 8.6", min: 1.7, max: 8.6 }, { text: "Follicular phase: 2 - 12" })], interpretation: "Interpretation depends on cycle phase and clinical context; helps assess pituitary-gonadal function.", note: HORMONE_NOTE },
   { codes: ["BC232", "ELISA-E2"], name: "ESTRADIOL (E2)", department: "Immunology", sampleType: "Serum", method: "CLIA / ELISA", parameters: [sexParam("estradiol", "ESTRADIOL (E2)", "pg/mL", { text: "10 - 40", min: 10, max: 40 }, { text: "Follicular phase: 20 - 150" })], interpretation: "Varies considerably throughout the menstrual cycle. Elevated levels in males may affect reproductive function.", note: HORMONE_NOTE },
   { codes: ["BC159", "ELISA-PROGESTERONE"], name: "PROGESTERONE", department: "Immunology", sampleType: "Serum", method: "CLIA / ELISA", parameters: [param("progesterone", "PROGESTERONE", "ng/mL", "Follicular phase: < 1\nLuteal phase: 5 - 20")], interpretation: "Timing is essential when assessing ovulation.", note: HORMONE_NOTE },
-  { codes: ["BC265", "ELISA-AMH"], name: "ANTI MULLERIAN HORMONE (AMH)", department: "Immunology", sampleType: "Serum", method: "CLIA / ELISA", parameters: [param("amh", "AMH", "ng/mL", "")], interpretation: "Used as one component of ovarian reserve assessment; not a direct fertility prediction. Age- and assay-dependent.", note: HORMONE_NOTE },
   { codes: ["BC047", "ELISA-BHCG"], name: "BETA HCG", department: "Immunology", sampleType: "Serum", method: "CLIA / ELISA", parameters: [param("beta_hcg", "BETA hCG", "mIU/mL", "Non-pregnant: < 5")], interpretation: "Elevated results can occur in pregnancy and certain other conditions." },
   { codes: ["BC179", "ELISA-TESTOSTERONE"], name: "TESTOSTERONE TOTAL", department: "Immunology", sampleType: "Serum (morning sample)", method: "CLIA / ELISA", parameters: [sexParam("testosterone", "TOTAL TESTOSTERONE", "ng/dL", { text: "300 - 1000", min: 300, max: 1000 }, { text: "" })], interpretation: "Low levels in males may indicate hypogonadism; symptoms and repeat morning testing matter.", note: HORMONE_NOTE },
   { codes: ["ES146"], name: "TESTOSTERONE FREE", department: "Serology", sampleType: "Serum", method: "Immunoassay", parameters: [param("free_testosterone", "FREE TESTOSTERONE", "pg/mL", "")], interpretation: "Method-specific interpretation is essential.", note: HORMONE_NOTE },
@@ -249,7 +254,7 @@ export const GENERIC_TEMPLATE_CODES: ReadonlySet<string> = new Set([
 ]);
 
 const GUIDE_BY_CODE = new Map<string, GuideTest>();
-for (const test of GUIDE_TESTS) {
+for (const test of [...GUIDE_TESTS, ...LAB_FORMAT_TESTS]) {
   for (const code of test.codes) GUIDE_BY_CODE.set(code.toUpperCase(), test);
 }
 
@@ -266,8 +271,12 @@ export function isGenericTemplateTest(lookupKey: string): boolean {
 }
 
 export function resolveGuideTest(lookupKey: string): TestDefinition | undefined {
-  const code = findMasterCode(lookupKey, (c) => GUIDE_BY_CODE.has(c));
-  const test = code ? GUIDE_BY_CODE.get(code) : undefined;
+  let code = findMasterCode(lookupKey, (c) => GUIDE_BY_CODE.has(c));
+  let test = code ? GUIDE_BY_CODE.get(code) : undefined;
+  if (!test) {
+    test = LAB_FORMAT_TESTS.find((t) => t.nameMatch?.test(lookupKey));
+    code = lookupKey.trim().split(/\s+/)[0]?.toUpperCase();
+  }
   if (!code || !test) return undefined;
   return {
     code,
@@ -281,8 +290,12 @@ export function resolveGuideTest(lookupKey: string): TestDefinition | undefined 
       method: p.method ?? test.method,
       defaultValue: "",
     })),
-    interpretations: [{ heading: "Interpretation", content: test.interpretation }],
-    remarks: test.note ? [test.note] : undefined,
+    interpretations: test.interpretations
+      ? [...test.interpretations]
+      : test.interpretation
+      ? [{ heading: "Interpretation", content: test.interpretation }]
+      : undefined,
+    remarks: test.remarks ? [...test.remarks] : test.note ? [test.note] : undefined,
     prefillClinicalNotes: true,
   };
 }

@@ -464,6 +464,48 @@ function TemplateDetailView({ id }: Readonly<{ id: string }>) {
   );
 }
 
+/** Clinical notes text; consecutive "a | b | c" lines (interpretation tables from the test template) print as a table. */
+function ClinicalNotesText({ text }: Readonly<{ text: string }>) {
+  const blocks: Array<{ kind: "text"; lines: string[] } | { kind: "table"; rows: string[][] }> = [];
+  for (const line of text.split(/\r?\n/)) {
+    const last = blocks[blocks.length - 1];
+    if (line.includes(" | ")) {
+      const cells = line.split(" | ").map((cell) => cell.trim());
+      if (last?.kind === "table") last.rows.push(cells);
+      else blocks.push({ kind: "table", rows: [cells] });
+    } else if (last?.kind === "text") {
+      last.lines.push(line);
+    } else {
+      blocks.push({ kind: "text", lines: [line] });
+    }
+  }
+  return (
+    <>
+      {blocks.map((block, i) =>
+        block.kind === "table" ? (
+          <table key={i} className="w-full border-collapse text-[10px] leading-tight my-0.5">
+            <tbody>
+              {block.rows.map((row, r) => (
+                <tr key={r}>
+                  {row.map((cell, c) => (
+                    <td key={c} className={cn("border border-slate-300 px-1 py-px align-top text-slate-700", r === 0 && "font-bold text-slate-900")}>
+                      {cell}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <p key={i} className="text-slate-700 leading-tight whitespace-pre-wrap text-[11px]">
+            {block.lines.join("\n")}
+          </p>
+        )
+      )}
+    </>
+  );
+}
+
 // REPORT DETAIL / PRINT & DIRECT PDF DOWNLOAD VIEW
 // -------------------------------------------------------------
 function ReportDetailView({ id }: Readonly<{ id: string }>) {
@@ -527,6 +569,8 @@ function ReportDetailView({ id }: Readonly<{ id: string }>) {
   }
 
   const critical = reportResults.some((result) => result.criticalFlag);
+  // Long tables (e.g. Urine R/M, 29 rows) use tighter rows so the report stays on one A4 page.
+  const compactRows = reportResults.length > 20;
   const patient = item.patient || {};
   const doctor = item.doctor || {};
   const sample = item.sample || {};
@@ -1153,7 +1197,7 @@ function ReportDetailView({ id }: Readonly<{ id: string }>) {
                   if (isHeadingRow) {
                     return (
                       <tr key={r.id || idx} style={{ backgroundColor: "transparent" }}>
-                        <td colSpan={4} className="pt-1.5 pb-0.5 px-2">
+                        <td colSpan={4} className={compactRows ? "pt-0.5 pb-0 px-2" : "pt-1.5 pb-0.5 px-2"}>
                           <p className="font-black text-slate-900 text-[12.5px] uppercase tracking-wide">
                             {r.parameter.replace(/\s*\(dlc\)\s*/i, "")}
                           </p>
@@ -1164,13 +1208,13 @@ function ReportDetailView({ id }: Readonly<{ id: string }>) {
 
                   return (
                     <tr key={r.id || idx} style={{ backgroundColor: "transparent" }}>
-                      <td className={cn("py-0.5 px-2", isSubItem && "pl-4")}>
+                      <td className={cn("py-0.5 px-2", isSubItem && "pl-4", compactRows && "py-0")}>
                         <p className="font-bold text-slate-900 text-[12px] leading-tight">{r.parameter}</p>
                         {r.comments && <p className="text-[10px] text-slate-500 italic leading-none">{r.comments}</p>}
                         {r.interpretation && <p className="text-[10px] text-slate-700 leading-tight">{r.interpretation}</p>}
                       </td>
                       <td
-                        className="py-0.5 px-2 text-right font-mono text-[12.5px] text-slate-900"
+                        className={cn("py-0.5 px-2 text-right font-mono text-[12.5px] text-slate-900", compactRows && "py-0 leading-tight")}
                         style={{
                           fontWeight: r.value && (r.abnormalFlag || r.criticalFlag) ? 700 : 400,
                         }}
@@ -1182,10 +1226,10 @@ function ReportDetailView({ id }: Readonly<{ id: string }>) {
                           </span>
                         )}
                       </td>
-                      <td className="py-0.5 px-2 font-mono font-medium text-slate-700 text-[11px]">
+                      <td className={cn("py-0.5 px-2 font-mono font-medium text-slate-700 text-[11px]", compactRows && "py-0 leading-tight")}>
                         {r.unit || "—"}
                       </td>
-                      <td className="py-0.5 px-2 font-mono font-medium text-slate-700 text-[11px] whitespace-pre-line leading-snug">
+                      <td className={cn("py-0.5 px-2 font-mono font-medium text-slate-700 text-[11px] whitespace-pre-line leading-snug", compactRows && "py-0 leading-tight")}>
                         {r.referenceRange || "—"}
                       </td>
                     </tr>
@@ -1200,9 +1244,7 @@ function ReportDetailView({ id }: Readonly<{ id: string }>) {
                 {clinicalNotesConfig.title}
               </h4>
               {typedClinicalNotes ? (
-                <p className="text-slate-700 leading-tight whitespace-pre-wrap text-[11px]">
-                  {typedClinicalNotes}
-                </p>
+                <ClinicalNotesText text={typedClinicalNotes} />
               ) : clinicalNotesConfig.emptyMode === "dotted-lines" ? (
                 <div className="pt-1" aria-hidden="true">
                   {Array.from({ length: clinicalNotesConfig.dottedLineCount || 3 }).map((_, i) => (
