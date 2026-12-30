@@ -42,6 +42,12 @@ async function fetchApi<T>(
   }
 
   if (!res.ok) {
+    if (res.status === 401 && token && !endpoint.replace(/^\//, "").startsWith("auth/") && typeof window !== "undefined") {
+      localStorage.removeItem("pathology-lis-session");
+      localStorage.removeItem("pathology-lis-token");
+      localStorage.removeItem("active_franchise_id");
+      if (!window.location.pathname.startsWith("/login")) window.location.assign("/login");
+    }
     let errorMsg = json.message || "";
     if (!errorMsg && json.error) {
       errorMsg = typeof json.error === "string" ? json.error : JSON.stringify(json.error);
