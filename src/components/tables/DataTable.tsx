@@ -36,6 +36,14 @@ export interface DataTableProps<TData> {
   rowIdKey?: keyof TData;
   className?: string;
   enableSorting?: boolean;
+  /** Rows are one page loaded from the server: page changes and search are handed back to the caller. */
+  serverPagination?: Readonly<{
+    pageIndex: number;
+    total: number;
+    onPageChange: (pageIndex: number) => void;
+    search?: string;
+    onSearchChange?: (value: string) => void;
+  }>;
 }
 
 export function DataTable<TData>({
@@ -59,11 +67,19 @@ export function DataTable<TData>({
   rowIdKey = "id" as keyof TData,
   className,
   enableSorting = true,
+  serverPagination,
 }: DataTableProps<TData>) {
   const [globalFilter, setGlobalFilter] = useState("");
   const [sorting, setSorting] = useState<SortingState>([]);
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
-  const [page, setPage] = useState(0);
+  const [localPage, setLocalPage] = useState(0);
+  const server = serverPagination;
+  const page = server ? server.pageIndex : localPage;
+  const setPage = (next: number | ((p: number) => number)) => {
+    const value = typeof next === "function" ? next(page) : next;
+    if (server) server.onPageChange(value);
+    else setLocalPage(value);
+  };
 
   const safeData = useMemo(() => (Array.isArray(data) ? [...data] : []), [data]);
 
@@ -83,8 +99,8 @@ export function DataTable<TData>({
     },
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: enableSorting ? getSortedRowModel() : undefined,
-    getFilteredRowModel: searchable || columnFilters.length ? getFilteredRowModel() : undefined,
-    getPaginationRowModel: showPagination ? getPaginationRowModel() : undefined,
+    getFilteredRowModel: !server && (searchable || columnFilters.length) ? getFilteredRowModel() : undefined,
+    getPaginationRowModel: showPagination && !server ? getPaginationRowModel() : undefined,
     globalFilterFn: (row, _id, filterValue) => {
       if (!filterValue) return true;
       const value = String(filterValue).toLowerCase();
@@ -111,14 +127,19 @@ export function DataTable<TData>({
       return String(index);
     },
     enableSorting,
-    manualPagination: false,
+    manualPagination: Boolean(server),
+    pageCount: server ? Math.max(1, Math.ceil(server.total / pageSize)) : undefined,
   });
 
   const rows = table.getRowModel().rows;
-  const totalRows = table.getFilteredRowModel().rows.length;
+  const totalRows = server ? server.total : table.getFilteredRowModel().rows.length;
   const totalPages = Math.max(1, Math.ceil(totalRows / pageSize));
 
   const handleSearch = (val: string) => {
+    if (server) {
+      server.onSearchChange?.(val);
+      return;
+    }
     setGlobalFilter(val);
     setPage(0);
   };
@@ -135,7 +156,7 @@ export function DataTable<TData>({
                   <path d="m21 21-4.3-4.3" />
                 </svg>
                 <input
-                  value={globalFilter}
+                  value={server ? server.search ?? "" : globalFilter}
                   onChange={(e) => handleSearch(e.target.value)}
                   placeholder={searchPlaceholder}
                   className="h-9 w-64 rounded-[var(--radius)] border border-[color:var(--line)] bg-[color:var(--surface)] pl-9 pr-3 text-sm outline-none placeholder:text-[color:var(--muted-2)] focus:ring-2 focus:ring-[color:var(--brand-500)]/30 focus:border-[color:var(--brand-600)]"

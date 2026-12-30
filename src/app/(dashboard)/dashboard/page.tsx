@@ -15,9 +15,8 @@ import {
   usePendingWork, useRecentActivity, useRevenue, useSampleStatistics, 
   useTestVolume, useTurnaround 
 } from "@/features/dashboard/hooks";
-import { useSamples, useTests } from "@/features/laboratory/hooks";
-import { useReports } from "@/features/reports/hooks";
-import { useAppointments, useInvoices } from "@/features/operations/hooks";
+import { useBillingSummary } from "@/features/operations/hooks";
+import { useListCount, usePagedList, useRecentRows, useServerTableState } from "@/lib/query/use-paged-list";
 import { useInstruments } from "@/features/instruments/hooks";
 import { useEntityList } from "@/features/crud/hooks";
 import { authService } from "@/lib/auth/auth-service";
@@ -25,7 +24,7 @@ import { useFranchise } from "@/lib/context/franchise-context";
 import { createColumnHelper } from "@tanstack/react-table";
 import { ProfitLossSection } from "@/components/dashboard/ProfitLossSection";
 import { MonthlySalesReportSection } from "@/components/dashboard/MonthlySalesReportSection";
-import type { Doctor, Franchise, Patient, PendingWork, Report, Sample, User, UserRole } from "@/types/domain";
+import type { Appointment, Doctor, Franchise, Invoice, Patient, PendingWork, Report, Sample, User, UserRole } from "@/types/domain";
 
 const brandColor = "#2563eb";
 const brandPalette = ["#2563eb", "#3b82f6", "#60a5fa", "#93c5fd", "#dbeafe"];
@@ -375,28 +374,27 @@ function AdminDashboard() {
 // ==========================================
 function FranchiseDashboard() {
   const { selectedFranchise, activeFranchiseName } = useFranchise();
-  const samples = useSamples();
-  const reports = useReports();
-  const invoices = useInvoices();
-  const patients = useEntityList<Patient>("patients");
+  const recentSamples = useRecentRows<Sample>("samples", "samples", 5);
+  const reportCount = useListCount("reports", "reports");
+  const approvedReportCount = useListCount("reports", "reports", { status: "Approved" });
+  const recentInvoices = useRecentRows<Invoice>("billing", "billing", 4);
+  const billing = useBillingSummary();
+  const patientCount = useListCount("patients", "patients");
   const doctors = useEntityList<Doctor>("doctors");
   const staff = useEntityList<User>("users");
   const dashboardStats = useDashboardStats();
   const revenue = useRevenue();
 
-  const allSamples = samples.data ?? [];
-  const allReports = reports.data ?? [];
-  const allInvoices = invoices.data ?? [];
-  const allPatients = patients.data ?? [];
+  const allSamples = recentSamples.rows;
+  const allInvoices = recentInvoices.rows;
   const allDoctors = doctors.data ?? [];
   const allStaff = staff.data ?? [];
 
-  const pendingSamplesCount = allSamples.filter((s) => s.status === "Collected" || s.status === "Received" || s.status === "Processing").length;
-  const approvedReportsCount = allReports.filter((r) => r.status === "Approved").length;
+  const approvedReportsCount = approvedReportCount.count;
   
   // Real Financial Breakdown
-  const totalRevenue = allInvoices.reduce((sum, inv) => sum + (inv.total || 0), 0);
-  const paidRevenue = allInvoices.filter(inv => inv.paymentStatus === "Paid").reduce((sum, inv) => sum + (inv.total || 0), 0);
+  const totalRevenue = billing.data?.all ?? 0;
+  const paidRevenue = billing.data?.paid ?? 0;
   const pendingRevenue = totalRevenue - paidRevenue;
   const revenueShareRate = selectedFranchise?.revenueShare || 20;
   const franchiseNetPayout = Math.round((totalRevenue * revenueShareRate) / 100);
@@ -432,7 +430,7 @@ function FranchiseDashboard() {
       <Grid4>
         <KPICard 
           label="Total Patients" 
-          value={allPatients.length} 
+          value={patientCount.count} 
           icon={Users} 
           iconTone="info" 
           supportingText="Registered in franchise" 
@@ -442,14 +440,14 @@ function FranchiseDashboard() {
           value={approvedReportsCount} 
           icon={FileCheck2} 
           iconTone="success" 
-          supportingText={`${allReports.length} total generated`} 
+          supportingText={`${reportCount.count} total generated`} 
         />
         <KPICard 
           label="Gross Revenue" 
           value={`₹${totalRevenue.toLocaleString()}`} 
           icon={IndianRupee} 
           iconTone="info" 
-          supportingText={`${allInvoices.length} invoices recorded`} 
+          supportingText={`${billing.data?.count ?? 0} invoices recorded`} 
         />
       </Grid4>
 
@@ -686,10 +684,12 @@ function FranchiseDashboard() {
 // 3. TECHNICIAN DASHBOARD
 // ==========================================
 function TechnicianDashboard() {
-  const patients = useEntityList<Patient>("patients");
-  const invoices = useInvoices();
-  const reports = useReports();
-  const tests = useTests();
+  const patientCount = useListCount("patients", "patients");
+  const recentPatients = useRecentRows<Patient>("patients", "patients", 5);
+  const billing = useBillingSummary();
+  const recentInvoices = useRecentRows<Invoice>("billing", "billing", 4);
+  const reportCount = useListCount("reports", "reports");
+  const recentReports = useRecentRows<Report>("reports", "reports", 4);
 
   /*
   // PREVIOUS SAMPLE ACCESSIONING LOGIC (Commented out for Technician role as requested; can be re-enabled here)
@@ -733,12 +733,11 @@ function TechnicianDashboard() {
   }, []);
   */
 
-  const allPatients = patients.data ?? [];
-  const allInvoices = invoices.data ?? [];
-  const allReports = reports.data ?? [];
-  const allTests = tests.data ?? [];
+  const allPatients = recentPatients.rows;
+  const allInvoices = recentInvoices.rows;
+  const allReports = recentReports.rows;
 
-  const totalBilled = allInvoices.reduce((acc, inv) => acc + (Number(inv.total) || 0), 0);
+  const totalBilled = billing.data?.all ?? 0;
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
@@ -759,9 +758,9 @@ function TechnicianDashboard() {
       />
 
       <Grid4>
-        <KPICard label="My Patients" value={allPatients.length} icon={Users} iconTone="info" supportingText="Registered in franchise" />
-        <KPICard label="Invoices Raised" value={allInvoices.length} icon={IndianRupee} iconTone="success" supportingText={`₹${(totalBilled / 1000).toFixed(1)}k collected`} />
-        <KPICard label="Diagnostic Reports" value={allReports.length} icon={FileCheck2} iconTone="info" supportingText="Patient reports filed" />
+        <KPICard label="My Patients" value={patientCount.count} icon={Users} iconTone="info" supportingText="Registered in franchise" />
+        <KPICard label="Invoices Raised" value={billing.data?.count ?? 0} icon={IndianRupee} iconTone="success" supportingText={`₹${(totalBilled / 1000).toFixed(1)}k collected`} />
+        <KPICard label="Diagnostic Reports" value={reportCount.count} icon={FileCheck2} iconTone="info" supportingText="Patient reports filed" />
         {/* <KPICard label="Active Tests" value={allTests.length} icon={FlaskConical} iconTone="warning" supportingText="Catalog tests active" /> */}
       </Grid4>
 
@@ -848,7 +847,7 @@ function TechnicianDashboard() {
             <div className="flex items-center justify-between mb-3">
               <h3 className="font-semibold text-sm">Recent Billing & Invoices</h3>
               <Link href="/billing" className="text-xs font-semibold text-[#176b87] hover:underline">
-                View All ({allInvoices.length}) →
+                View All ({billing.data?.count ?? 0}) →
               </Link>
             </div>
             <div className="space-y-2.5 text-xs">
@@ -904,13 +903,14 @@ function TechnicianDashboard() {
 // 4. PATHOLOGIST DASHBOARD
 // ==========================================
 function PathologistDashboard() {
-  const reports = useReports();
+  const queueTable = useServerTableState(6);
+  const pendingQueue = usePagedList<Report>("reports", "reports", { ...queueTable.params, status: "Pending Review,Draft" });
+  const approvedReports = useListCount("reports", "reports", { status: "Approved" });
   const critical = useCriticalResults();
   const turnaround = useTurnaround();
 
-  const allReports = reports.data ?? [];
-  const pendingReview = allReports.filter((r) => r.status === "Pending Review" || r.status === "Draft").length;
-  const approvedCount = allReports.filter((r) => r.status === "Approved").length;
+  const pendingReview = pendingQueue.data?.meta.total ?? 0;
+  const approvedCount = approvedReports.count;
   const criticalCount = critical.data?.length ?? 0;
 
   const reportCols = useMemo(() => {
@@ -983,11 +983,18 @@ function PathologistDashboard() {
             </div>
             <DataTable
               columns={reportCols}
-              data={allReports.filter((r) => r.status === "Pending Review" || r.status === "Draft")}
-              isLoading={reports.isLoading}
-              pageSize={6}
+              data={pendingQueue.data?.rows}
+              isLoading={pendingQueue.isLoading}
+              pageSize={queueTable.pageSize}
               searchable
               searchPlaceholder="Filter reports..."
+              serverPagination={{
+                pageIndex: queueTable.pageIndex,
+                total: pendingReview,
+                onPageChange: queueTable.setPageIndex,
+                search: queueTable.search,
+                onSearchChange: queueTable.setSearch,
+              }}
             />
           </Card>
         </div>
@@ -1030,13 +1037,16 @@ function PathologistDashboard() {
 // 5. DOCTOR DASHBOARD
 // ==========================================
 function DoctorDashboard() {
-  const reports = useReports();
-  const appointments = useAppointments();
-  const invoices = useInvoices();
-  const patients = useEntityList<Patient>("patients");
+  const reportCount = useListCount("reports", "reports");
+  const recentReports = useRecentRows<Report>("reports", "reports", 4);
+  const upcomingVisits = useListCount("appointments", "appointments", { status: "Upcoming" });
+  const completedVisits = useListCount("appointments", "appointments", { status: "Completed" });
+  const recentAppointments = useRecentRows<Appointment>("appointments", "appointments", 4);
+  const recentInvoices = useRecentRows<Invoice>("billing", "billing", 3);
+  const patientCount = useListCount("patients", "patients");
 
-  const allReports = reports.data ?? [];
-  const allAppointments = appointments.data ?? [];
+  const allReports = recentReports.rows;
+  const allAppointments = recentAppointments.rows;
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
@@ -1057,10 +1067,10 @@ function DoctorDashboard() {
       />
 
       <Grid4>
-        <KPICard label="My Patients" value={patients.data?.length ?? 0} icon={Users} iconTone="info" supportingText="Registered cases" />
-        <KPICard label="Upcoming Visits" value={allAppointments.filter((a) => a.status === "Upcoming").length} icon={CalendarDays} iconTone="warning" supportingText="Scheduled today" />
-        <KPICard label="Diagnostic Reports" value={allReports.length} icon={FileCheck2} iconTone="success" supportingText="Available for review" />
-        <KPICard label="Consultations Done" value={allAppointments.filter((a) => a.status === "Completed").length} icon={Stethoscope} iconTone="info" supportingText="Past consultations" />
+        <KPICard label="My Patients" value={patientCount.count} icon={Users} iconTone="info" supportingText="Registered cases" />
+        <KPICard label="Upcoming Visits" value={upcomingVisits.count} icon={CalendarDays} iconTone="warning" supportingText="Scheduled today" />
+        <KPICard label="Diagnostic Reports" value={reportCount.count} icon={FileCheck2} iconTone="success" supportingText="Available for review" />
+        <KPICard label="Consultations Done" value={completedVisits.count} icon={Stethoscope} iconTone="info" supportingText="Past consultations" />
       </Grid4>
 
       <div className="grid gap-6 lg:grid-cols-3">
@@ -1120,7 +1130,7 @@ function DoctorDashboard() {
               </Link>
             </div>
             <div className="space-y-2 text-xs">
-              {(invoices.data ?? []).slice(0, 3).map((inv) => (
+              {recentInvoices.rows.map((inv) => (
                 <div key={inv.id} className="flex justify-between items-center py-2 border-b border-[color:var(--line)] last:border-b-0">
                   <div>
                     <p className="font-semibold">{inv.billNumber}</p>

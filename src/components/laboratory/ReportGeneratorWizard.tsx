@@ -8,8 +8,7 @@ import {
   Check, ArrowRight, Layers
 } from "lucide-react";
 import { PageHeader, Card, Button, Input, Select, Textarea, Field as UIField, StatusBadge, cn, SearchableCombobox, ComboboxOption } from "@/components/ui/index";
-import { usePatients, useDoctors, useEntity } from "@/features/crud/hooks";
-import { useSamples } from "@/features/laboratory/hooks";
+import { usePatientOptions, useDoctors, useEntity } from "@/features/crud/hooks";
 import { useTestMasters } from "@/features/test-masters/hooks";
 import { useReportTemplates } from "@/features/reports/hooks";
 import { reportApi } from "@/mocks/services/resources";
@@ -94,10 +93,9 @@ export function ReportGeneratorWizard() {
   const [selectedDateFilter, setSelectedDateFilter] = useState<string>("");
 
   const { selectedFranchiseId, setSelectedFranchiseId } = useFranchise();
-  const patientsQuery = usePatients();
+  const patientsQuery = usePatientOptions();
   const doctorsQuery = useDoctors();
   const urlPatientQuery = useEntity<Patient>("patients", initialPatientId);
-  const samplesQuery = useSamples();
   const [selectedPatientId, setSelectedPatientId] = useState(initialPatientId);
 
   const looksLikeUuid = (value: string) => value.includes("-") && value.length >= 32;

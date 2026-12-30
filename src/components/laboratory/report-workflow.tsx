@@ -13,13 +13,12 @@ import {
 import { createColumnHelper } from "@tanstack/react-table";
 import { PageHeader, StatusBadge, Button, Input, Select, Textarea, Field as UIField, Grid2, Card, cn } from "@/components/ui/index";
 import { DataTable } from "@/components/tables/DataTable";
-import { useResults } from "@/features/laboratory/hooks";
+import { toIsoDateRange, usePagedList, useServerTableState } from "@/lib/query/use-paged-list";
 import {
   useCreateTemplate,
   useDeleteTemplate,
   useReport,
   useReportActions,
-  useReports,
   useReportTemplate,
   useReportTemplates,
   useUpdateTemplate
@@ -66,10 +65,8 @@ export function ReportWorkflow({ path: pathProp }: Readonly<{ path?: readonly st
   const routePath = useCatchAllPath();
   const path = pathProp ?? routePath;
   const router = useRouter();
-  const reports = useReports();
   const templates = useReportTemplates();
   const report = useReport(path[0] && path[0] !== "new" && path[0] !== "templates" ? path[0] : "");
-  const results = useResults();
   const actions = useReportActions();
 
   const createTemplate = useCreateTemplate();
@@ -1339,26 +1336,12 @@ function toDateKey(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-function recordDateKey(value?: string): string {
-  if (!value) return "";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return String(value).slice(0, 10);
-  return toDateKey(d);
-}
-
-function isDateInRange(dateKey: string, from: string, to: string): boolean {
-  if (!dateKey) return false;
-  if (from && dateKey < from) return false;
-  if (to && dateKey > to) return false;
-  return true;
-}
-
 // -------------------------------------------------------------
 // DEFAULT REPORT LIST VIEW
 // -------------------------------------------------------------
 function ReportListView() {
   const router = useRouter();
-  const reports = useReports();
+  const tableState = useServerTableState();
   const actions = useReportActions();
   const [currentRole, setCurrentRole] = useState<UserRole | undefined>(undefined);
   const [confirmDeleteReportId, setConfirmDeleteReportId] = useState<string | null>(null);
@@ -1412,13 +1395,13 @@ function ReportListView() {
     }
   };
 
-  const filteredReports = useMemo(() => {
-    const list = (reports.data ?? []) as Report[];
-    if (!hasDateFilter) return list;
-    return list.filter((report) =>
-      isDateInRange(recordDateKey(report.createdAt), dateRange.from, dateRange.to)
-    );
-  }, [reports.data, hasDateFilter, dateRange.from, dateRange.to]);
+  const { setPageIndex } = tableState;
+  useEffect(() => {
+    setPageIndex(0);
+  }, [dateRange.from, dateRange.to, setPageIndex]);
+  const reports = usePagedList<Report>("reports", "reports", { ...tableState.params, ...toIsoDateRange(dateRange) });
+  const filteredReports = reports.data?.rows ?? [];
+  const totalReports = reports.data?.meta.total ?? 0;
 
   const columns = useMemo(() => {
     const h = createColumnHelper<Report>();
@@ -1589,7 +1572,7 @@ function ReportListView() {
           )}
         </div>
         <span className="text-xs font-medium text-[color:var(--muted)]">
-          Showing <b>{filteredReports.length}</b> reports
+          Showing <b>{totalReports}</b> reports
         </span>
       </div>
       <DataTable
@@ -1598,6 +1581,14 @@ function ReportListView() {
         isLoading={reports.isLoading}
         isError={reports.isError}
         searchable
+        pageSize={tableState.pageSize}
+        serverPagination={{
+          pageIndex: tableState.pageIndex,
+          total: totalReports,
+          onPageChange: tableState.setPageIndex,
+          search: tableState.search,
+          onSearchChange: tableState.setSearch,
+        }}
         searchPlaceholder="Search reports by patient, code, number..."
         emptyTitle="No diagnostic reports found"
       />

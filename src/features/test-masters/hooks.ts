@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { testMasterApi } from "@/mocks/services/resources";
 import type { TestMaster } from "@/types/domain";
 
-export function useTestMasters(search?: string, department?: string, limit: number = 2500, franchiseId?: string) {
+export function useTestMasters(search?: string, department?: string, limit: number = 2500, franchiseId?: string, enabled = true) {
   return useQuery({
     queryKey: ["test-masters", search, department, limit, franchiseId],
     queryFn: async () => {
@@ -11,6 +11,7 @@ export function useTestMasters(search?: string, department?: string, limit: numb
       return (res.data || []) as TestMaster[];
     },
     staleTime: 5 * 60 * 1000,
+    enabled,
   });
 }
 

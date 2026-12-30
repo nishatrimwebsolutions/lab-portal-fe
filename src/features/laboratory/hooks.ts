@@ -50,3 +50,11 @@ export const useResult = results.useOne;
 export const useCreateResult = results.useCreate;
 export const useUpdateResult = results.useUpdate;
 export const useDeleteResult = results.useDelete;
+
+export const useTestResults = (testId: string) =>
+  useQuery({
+    queryKey: ["results", "by-test", testId],
+    queryFn: () => resultApi.list({ testId }),
+    select: (response) => response.data,
+    enabled: Boolean(testId && testId !== "new"),
+  });

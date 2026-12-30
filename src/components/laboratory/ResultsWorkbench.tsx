@@ -9,13 +9,14 @@ import {
 import { createColumnHelper } from "@tanstack/react-table";
 import { PageHeader, StatusBadge, Button, Input, Select, Card, cn, SearchableCombobox } from "@/components/ui/index";
 import { DataTable } from "@/components/tables/DataTable";
-import { usePatients } from "@/features/crud/hooks";
-import { useReports } from "@/features/reports/hooks";
-import { useTests, useSamples } from "@/features/laboratory/hooks";
-import { useInvoices } from "@/features/operations/hooks";
-import { authService } from "@/lib/auth/auth-service";
+import { useQuery } from "@tanstack/react-query";
+import { apiClient } from "@/lib/api/client";
+import { toIsoDateRange, usePagedList, useServerTableState } from "@/lib/query/use-paged-list";
 import { formatPatientAgeLabel } from "@/lib/patient-age";
-import type { Patient, Report, Test, Sample, Invoice, UserRole } from "@/types/domain";
+import type { Patient } from "@/types/domain";
+
+type QueuePatient = Patient & { reportCount: number; invoiceCount: number; latestInvoiceItems: unknown };
+type QueueSummary = { pending: number; awaitingReport: number; registered: number };
 
 type DatePreset = "all" | "today" | "week" | "month" | "custom";
 
@@ -26,27 +27,8 @@ function toDateKey(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-function patientDateKey(createdAt?: string): string {
-  if (!createdAt) return "";
-  const d = new Date(createdAt);
-  if (Number.isNaN(d.getTime())) return String(createdAt).slice(0, 10);
-  return toDateKey(d);
-}
-
-function isDateInRange(dateKey: string, from: string, to: string): boolean {
-  if (!dateKey) return false;
-  if (from && dateKey < from) return false;
-  if (to && dateKey > to) return false;
-  return true;
-}
-
 export function ResultsWorkbench() {
   const router = useRouter();
-  const patientsQuery = usePatients();
-  const reportsQuery = useReports();
-  const testsQuery = useTests();
-  const samplesQuery = useSamples();
-  const invoicesQuery = useInvoices();
 
   const todayStr = useMemo(() => toDateKey(new Date()), []);
   const [datePreset, setDatePreset] = useState<DatePreset>("all");
@@ -86,72 +68,41 @@ export function ResultsWorkbench() {
       setCustomTo("");
     }
   };
-  const [currentSession, setCurrentSession] = useState<{ role?: UserRole; franchiseId?: string } | null>(null);
-
+  const isoRange = toIsoDateRange(dateRange);
+  const tableState = useServerTableState();
+  const { setPageIndex } = tableState;
   useEffect(() => {
-    const s = authService.getSession();
-    if (s) {
-      setCurrentSession({ role: s.role, franchiseId: s.franchiseId });
-    }
-  }, []);
+    setPageIndex(0);
+  }, [dateRange.from, dateRange.to, selectedPatientFilter, setPageIndex]);
 
-  const isAdmin = currentSession?.role === "Admin" || currentSession?.role === "Administrator";
+  // Server builds the queue: patients without both an approved report and a paid bill.
+  const queueQuery = usePagedList<QueuePatient>("patients/pending-queue", "patients", {
+    ...tableState.params,
+    ...isoRange,
+    patientId: selectedPatientFilter || undefined,
+  });
+  const pendingRows = queueQuery.data?.rows ?? [];
+  const queueTotal = queueQuery.data?.meta.total ?? 0;
+  const summary = queueQuery.data?.summary as QueueSummary | undefined;
 
-  const allPatients = (patientsQuery.data ?? []) as Patient[];
-  const allReports = (reportsQuery.data ?? []) as Report[];
-  const allInvoices = (invoicesQuery.data ?? []) as Invoice[];
-  const allTests = (testsQuery.data ?? []) as Test[];
-
-  // Filter patients by franchise tenancy
-  const tenantPatients = useMemo(() => {
-    if (!isAdmin && currentSession?.franchiseId) {
-      return allPatients.filter(p => !p.franchiseId || p.franchiseId === currentSession.franchiseId);
-    }
-    return allPatients;
-  }, [allPatients, isAdmin, currentSession]);
-
-  // Build pending queue: patients with pending tests/billing/reports (omit completely finished ones)
-  const pendingPatientsQueue = useMemo(() => {
-    return tenantPatients.filter(patient => {
-      if (hasDateFilter && !isDateInRange(patientDateKey(patient.createdAt), dateRange.from, dateRange.to)) {
-        return false;
-      }
-
-      // Check patient specific search/combobox filter
-      if (selectedPatientFilter && patient.id !== selectedPatientFilter && patient.patientCode !== selectedPatientFilter) {
-        return false;
-      }
-
-      // Check completion status: if patient has approved report and paid invoice, check if fully completed
-      const patientReports = allReports.filter(r => r.patientId === patient.id);
-      const hasApprovedReport = patientReports.some(r => r.status === "Approved");
-      
-      const patientInvoices = allInvoices.filter(inv => inv.patientId === patient.id || inv.patientId === patient.patientCode);
-      const hasPaidInvoice = patientInvoices.some(inv => inv.paymentStatus === "Paid");
-
-      // Patients whose test, billing, and report are ALL completed are omitted from pending queue
-      const isFullyCompleted = hasApprovedReport && hasPaidInvoice && patientReports.length > 0;
-      return !isFullyCompleted;
-    });
-  }, [tenantPatients, hasDateFilter, dateRange.from, dateRange.to, selectedPatientFilter, allReports, allInvoices]);
-
-  // Patient dropdown options for quick search
+  // Patient dropdown options for quick search (slim rows, limited to the selected date range)
+  const patientOptionsQuery = useQuery({
+    queryKey: ["patients", "options", isoRange],
+    queryFn: () => apiClient.get<Patient[]>("/patients", { fields: "options", ...isoRange }),
+    select: (response) => response.data ?? [],
+  });
   const patientComboboxOptions = useMemo(() => {
-    let list = tenantPatients;
-    if (hasDateFilter) {
-      list = list.filter((p) => isDateInRange(patientDateKey(p.createdAt), dateRange.from, dateRange.to));
-    }
-    return list.map(p => ({
+    return (patientOptionsQuery.data ?? []).map((p) => ({
       value: p.id,
       label: p.name,
       secondary: `Code: ${p.patientCode || p.id} · Registered: ${p.createdAt ? new Date(p.createdAt).toLocaleDateString("en-IN") : "Recent"}`,
       badge: p.phone,
       extra: p,
     }));
-  }, [tenantPatients, hasDateFilter, dateRange.from, dateRange.to]);
+  }, [patientOptionsQuery.data]);
 
   const columns = useMemo(() => {
-    const h = createColumnHelper<Patient>();
+    const h = createColumnHelper<QueuePatient>();
     return [
       h.accessor("patientCode", {
         header: "Patient Code",
@@ -188,14 +139,8 @@ export function ResultsWorkbench() {
         id: "status",
         header: "Pending Status",
         cell: ({ row }) => {
-          const patientId = row.original.id;
-          const patientCode = row.original.patientCode;
-          const patientReports = allReports.filter(r => r.patientId === patientId);
-          const patientInvoices = allInvoices.filter(inv => inv.patientId === patientId || inv.patientId === patientCode);
-          const patientTests = allTests.filter(t => t.patientId === patientId);
-
-          const hasReport = patientReports.length > 0;
-          const hasInvoice = patientInvoices.length > 0;
+          const hasReport = row.original.reportCount > 0;
+          const hasInvoice = row.original.invoiceCount > 0;
 
           if (!hasReport && !hasInvoice) {
             return <StatusBadge tone="danger" size="sm">Report & Billing Pending</StatusBadge>;
@@ -214,10 +159,9 @@ export function ResultsWorkbench() {
         header: "Action",
         cell: ({ row }) => {
           const p = row.original;
-          const patientInvoices = allInvoices.filter(inv => inv.patientId === p.id || inv.patientId === p.patientCode);
           let testsQueryParam = "";
-          if (patientInvoices.length > 0) {
-            const rawItems: any = patientInvoices[0].items;
+          if (p.invoiceCount > 0) {
+            const rawItems: any = p.latestInvoiceItems;
             let itemsList: any[] = [];
             if (typeof rawItems === "string") {
               try { itemsList = JSON.parse(rawItems); } catch {}
@@ -242,7 +186,7 @@ export function ResultsWorkbench() {
         },
       }),
     ];
-  }, [allReports, allInvoices, allTests]);
+  }, []);
 
   return (
     <div className="space-y-6">
@@ -269,21 +213,21 @@ export function ResultsWorkbench() {
           <span className="text-xs text-rose-700 font-semibold flex items-center gap-1.5">
             <Clock size={14} /> Total Patients Pending Action
           </span>
-          <p className="text-2xl font-black text-rose-800 mt-1">{pendingPatientsQueue.length}</p>
+          <p className="text-2xl font-black text-rose-800 mt-1">{summary?.pending ?? 0}</p>
         </Card>
         <Card className="p-4 border border-amber-200 bg-amber-50/40">
           <span className="text-xs text-amber-700 font-semibold flex items-center gap-1.5">
             <FileText size={14} /> Reports Awaiting Generation
           </span>
           <p className="text-2xl font-black text-amber-800 mt-1">
-            {pendingPatientsQueue.filter(p => !allReports.some(r => r.patientId === p.id)).length}
+            {summary?.awaitingReport ?? 0}
           </p>
         </Card>
         <Card className="p-4 border border-emerald-200 bg-emerald-50/40">
           <span className="text-xs text-emerald-700 font-semibold flex items-center gap-1.5">
             <CheckCircle2 size={14} /> Total Registered Patients
           </span>
-          <p className="text-2xl font-black text-emerald-800 mt-1">{tenantPatients.length}</p>
+          <p className="text-2xl font-black text-emerald-800 mt-1">{summary?.registered ?? 0}</p>
         </Card>
       </div>
 
@@ -360,18 +304,26 @@ export function ResultsWorkbench() {
         </div>
 
         <span className="text-xs font-medium text-[color:var(--muted)]">
-          Showing <b>{pendingPatientsQueue.length}</b> pending patients
+          Showing <b>{summary?.pending ?? 0}</b> pending patients
         </span>
       </div>
 
       {/* Main Pending Patients Table */}
       <DataTable
         columns={columns}
-        data={pendingPatientsQueue}
-        isLoading={patientsQuery.isLoading}
-        isError={patientsQuery.isError}
+        data={pendingRows}
+        isLoading={queueQuery.isLoading}
+        isError={queueQuery.isError}
         searchable
         searchPlaceholder="Search patient code, name, phone..."
+        pageSize={tableState.pageSize}
+        serverPagination={{
+          pageIndex: tableState.pageIndex,
+          total: queueTotal,
+          onPageChange: setPageIndex,
+          search: tableState.search,
+          onSearchChange: tableState.setSearch,
+        }}
       />
     </div>
   );

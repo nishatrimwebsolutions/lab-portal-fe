@@ -37,12 +37,13 @@ const serviceFor = <T extends Entity>(kind: Kind) =>
     delete: (id: string) => Promise<ApiResponse<void>>;
   };
 
-export function useEntityList<T extends Entity>(kind: Kind) {
+export function useEntityList<T extends Entity>(kind: Kind, enabled = true) {
   const service = serviceFor<T>(kind);
   return useQuery<ApiResponse<T[]>, Error, T[]>({
     queryKey: keys[kind],
     queryFn: service.list,
     select: (result) => result.data,
+    enabled,
   });
 }
 
@@ -80,6 +81,15 @@ export function useEntityMutations<T extends Entity>(kind: Kind) {
 }
 
 export const usePatients = () => useEntityList<Patient>("patients");
+
+/** Slim patient rows for pickers (id, name, code, phone, age, sex, franchise, doctor, created date). */
+export const usePatientOptions = (enabled = true) =>
+  useQuery<ApiResponse<Patient[]>, Error, Patient[]>({
+    queryKey: [...queryKeys.patients.all, "options"],
+    queryFn: () => patientApi.list({ fields: "options" }),
+    select: (result) => result.data,
+    enabled,
+  });
 export const useDoctors = () => useEntityList<Doctor>("doctors");
 export const useFranchises = () => useEntityList<Franchise>("franchises");
 export const usePathologists = () => useEntityList<User>("pathologists");

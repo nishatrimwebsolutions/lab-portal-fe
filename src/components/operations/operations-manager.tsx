@@ -7,7 +7,10 @@ import { useCatchAllPath } from "@/lib/use-catch-all-path";
 import * as Yup from "yup";
 import { Printer, ArrowLeft, Eye, Edit3, Trash2, Plus, AlertTriangle, Sparkles, FlaskConical, Receipt, FileText, CheckCircle2, X, Calendar, Phone, Mail, Download } from "lucide-react";
 import { PageHeader, StatusBadge, Button, Input, Select, Field as UIField, Grid2, Card, cn, SearchableCombobox, ComboboxOption } from "@/components/ui/index";
-import { useAppointment, useAppointments, useCreateAppointment, useCreateInvoice, useDeleteAppointment, useDeleteInvoice, useInvoice, useInvoices, useUpdateAppointment, useUpdateInvoice } from "@/features/operations/hooks";
+import { useAppointment, useBillingSummary, useCreateAppointment, useCreateInvoice, useDeleteAppointment, useDeleteInvoice, useInvoice, useUpdateAppointment, useUpdateInvoice } from "@/features/operations/hooks";
+import { apiClient } from "@/lib/api/client";
+import { usePagedList, useServerTableState } from "@/lib/query/use-paged-list";
+import { SimplePager } from "@/components/tables/SimplePager";
 import { useTestMasters, useUpdateTestMasterMrp } from "@/features/test-masters/hooks";
 import { TestMrpInput } from "@/components/laboratory/TestMrpInput";
 import { useEntityList } from "@/features/crud/hooks";
@@ -58,13 +61,6 @@ function recordDateKey(value?: string): string {
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return String(value).slice(0, 10);
   return toDateKey(d);
-}
-
-function isDateInRange(dateKey: string, from: string, to: string): boolean {
-  if (!dateKey) return false;
-  if (from && dateKey < from) return false;
-  if (to && dateKey > to) return false;
-  return true;
 }
 
 function formatInr(amount: number): string {
@@ -610,9 +606,12 @@ export function OperationsManager({ kind, path: pathProp }: Readonly<{ kind: "ap
   const canDelete = canManage && !(isTechnician && kind === "billing");
   const effectiveFranchiseId = isFranchise ? currentSession?.franchiseId : (selectedFranchiseId !== "all" ? selectedFranchiseId : undefined);
   const franchisesList = useEntityList<Franchise>("franchises");
-  const patientsList = useEntityList<Patient>("patients");
+  const isListView = !path.length;
+  const isFormView = path[0] === "new" || path[1] === "edit";
+  // The list screen only needs patients for the quick-print modal; forms and detail pages always need them.
+  const patientsList = useEntityList<Patient>("patients", !isListView || Boolean(printModalInvoice));
   const doctorsList = useEntityList<Doctor>("doctors");
-  const testMastersQuery = useTestMasters("", undefined, 2500, effectiveFranchiseId);
+  const testMastersQuery = useTestMasters("", undefined, 2500, effectiveFranchiseId, isFormView);
   const updateTestMasterMrp = useUpdateTestMasterMrp();
 
   const printBillDirectly = (layout: "a4" | "thermal") => {
@@ -710,8 +709,6 @@ export function OperationsManager({ kind, path: pathProp }: Readonly<{ kind: "ap
     }));
   }, [testMastersQuery.data]);
 
-  const appointments = useAppointments();
-  const invoices = useInvoices();
   const isNew = path[0] === "new";
   const id = isNew ? "" : path[0];
   const edit = path[1] === "edit";
@@ -733,39 +730,15 @@ export function OperationsManager({ kind, path: pathProp }: Readonly<{ kind: "ap
   const updateInvoice = useUpdateInvoice();
   const deleteInvoice = useDeleteInvoice();
 
-  const list = isAppointment ? appointments.data : invoices.data;
-
-  // Extract all unique referring doctors for franchise filter
+  // Referring doctors for the franchise filter. Every bill links to a registered doctor (doctorId is a required relation).
   const availableReferringDoctors = useMemo(() => {
     if (isAppointment) return [];
-    const rawList = (invoices.data ?? []) as any[];
-    const doctors = (doctorsList.data ?? []) as Doctor[];
-
-    const docSet = new Map<string, string>();
-
-    // Add all registered doctors for this franchise
-    doctors.forEach((d) => {
-      if (d.name && d.name.trim()) {
-        const clean = d.name.trim();
-        docSet.set(clean, clean);
-      }
+    const names = new Set<string>();
+    ((doctorsList.data ?? []) as Doctor[]).forEach((d) => {
+      if (d.name && d.name.trim()) names.add(d.name.trim());
     });
-
-    // Also collect from invoice data
-    rawList.forEach((inv) => {
-      if (inv.doctor?.name && inv.doctor.name.trim()) {
-        docSet.set(inv.doctor.name.trim(), inv.doctor.name.trim());
-      }
-      if (inv.patient?.referringDoctor?.name && inv.patient.referringDoctor.name.trim()) {
-        docSet.set(inv.patient.referringDoctor.name.trim(), inv.patient.referringDoctor.name.trim());
-      }
-      if (inv.doctorId && typeof inv.doctorId === "string" && !inv.doctorId.includes("-") && inv.doctorId.trim()) {
-        docSet.set(inv.doctorId.trim(), inv.doctorId.trim());
-      }
-    });
-
-    return Array.from(docSet.values()).sort((a, b) => a.localeCompare(b));
-  }, [isAppointment, invoices.data, doctorsList.data]);
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [isAppointment, doctorsList.data]);
 
   const todayStr = useMemo(() => toDateKey(new Date()), []);
   const dateRange = useMemo(() => {
@@ -801,61 +774,30 @@ export function OperationsManager({ kind, path: pathProp }: Readonly<{ kind: "ap
     }
   };
 
-  const filteredList = useMemo(() => {
-    const rows = (list ?? []) as any[];
-    if (isAppointment) return rows;
+  const tableState = useServerTableState();
+  const { setPageIndex } = tableState;
+  const billFilters = useMemo(
+    () => ({
+      billFrom: dateRange.from || undefined,
+      billTo: dateRange.to || undefined,
+      doctor: hasDoctorFilter ? doctorFilter.trim() : undefined,
+    }),
+    [dateRange.from, dateRange.to, hasDoctorFilter, doctorFilter]
+  );
+  useEffect(() => {
+    setPageIndex(0);
+  }, [billFilters, setPageIndex]);
+  const appointments = usePagedList<Appointment>("appointments", "appointments", tableState.params, isListView && isAppointment);
+  const invoices = usePagedList<Invoice>("billing", "billing", { ...tableState.params, ...billFilters }, isListView && !isAppointment);
+  const pageQuery = isAppointment ? appointments : invoices;
+  const filteredList = (pageQuery.data?.rows ?? []) as any[];
+  const listTotal = pageQuery.data?.meta.total ?? 0;
+  const billingSummary = useBillingSummary(billFilters, isListView && !isAppointment);
+  const billingCollection = billingSummary.data ?? { count: 0, paid: 0, all: 0 };
 
-    return rows.filter((row) => {
-      // 1. Date Filter (if active)
-      if (hasDateFilter) {
-        const rowDate = recordDateKey(row.billDate || row.createdAt);
-        if (!isDateInRange(rowDate, dateRange.from, dateRange.to)) {
-          return false;
-        }
-      }
-
-      // 2. Referring Doctor Filter (Franchise only)
-      if (hasDoctorFilter) {
-        const filterVal = doctorFilter.trim().toLowerCase();
-        const strippedFilter = filterVal.replace(/^doctor\s*–\s*/i, "").replace(/^dr\.?\s*/i, "").trim();
-
-        const docId = (row.doctorId || "").toLowerCase();
-        const docName = (row.doctor?.name || "").toLowerCase();
-        const strippedDocName = docName.replace(/^doctor\s*–\s*/i, "").replace(/^dr\.?\s*/i, "").trim();
-
-        const patientRefDocId = (row.patient?.referringDoctorId || "").toLowerCase();
-        const patientRefDocName = (row.patient?.referringDoctor?.name || "").toLowerCase();
-        const strippedPatientRefName = patientRefDocName.replace(/^doctor\s*–\s*/i, "").replace(/^dr\.?\s*/i, "").trim();
-
-        const matchesDoctor =
-          docId === filterVal ||
-          docName === filterVal ||
-          (strippedFilter && (strippedDocName === strippedFilter || docName.includes(strippedFilter))) ||
-          patientRefDocId === filterVal ||
-          patientRefDocName === filterVal ||
-          (strippedFilter && (strippedPatientRefName === strippedFilter || patientRefDocName.includes(strippedFilter)));
-
-        if (!matchesDoctor) {
-          return false;
-        }
-      }
-
-      return true;
-    });
-  }, [list, isAppointment, hasDateFilter, dateRange.from, dateRange.to, hasDoctorFilter, doctorFilter]);
-
-  const billingCollection = useMemo(() => {
-    if (isAppointment) return { count: 0, paid: 0, all: 0 };
-    const rows = filteredList as Invoice[];
-    const all = rows.reduce((sum, inv) => sum + invoicePriceAfterDiscount(inv), 0);
-    const paid = rows
-      .filter((inv) => inv.paymentStatus === "Paid")
-      .reduce((sum, inv) => sum + invoicePriceAfterDiscount(inv), 0);
-    return { count: rows.length, paid, all };
-  }, [filteredList, isAppointment]);
-
-  const handleExportInvoices = () => {
-    const rows = filteredList;
+  const handleExportInvoices = async () => {
+    const exported = await apiClient.get<Invoice[]>("/billing", billFilters);
+    const rows = (exported.data ?? []) as any[];
     downloadCsv(`bills-invoices-${dateRange.from || "all"}-${dateRange.to || "today"}.csv`, [
       ["Bill No.", "Bill Date", "Patient", "Patient Code", "Referring Doctor", "Franchise", "Tests", "Gross (MRP)", "Discount", "SGST", "CGST", "Price after discount", "Payment Status", ...(canViewCreatedBy ? ["Created By"] : [])],
       ...rows.map((row) => {
@@ -996,9 +938,9 @@ export function OperationsManager({ kind, path: pathProp }: Readonly<{ kind: "ap
 
             <div className="flex items-center gap-3">
               <span className="text-xs font-medium text-[color:var(--muted)]">
-                Showing <b>{filteredList.length}</b> invoice{filteredList.length === 1 ? "" : "s"}
+                Showing <b>{listTotal}</b> invoice{listTotal === 1 ? "" : "s"}
               </span>
-              <Button variant="outline" size="sm" leftIcon={<Download size={14} />} onClick={handleExportInvoices} disabled={!filteredList.length}>
+              <Button variant="outline" size="sm" leftIcon={<Download size={14} />} onClick={handleExportInvoices} disabled={!listTotal}>
                 Export Excel
               </Button>
             </div>
@@ -1101,6 +1043,7 @@ export function OperationsManager({ kind, path: pathProp }: Readonly<{ kind: "ap
             </tbody>
           </table>
         </div>
+        <SimplePager pageIndex={tableState.pageIndex} pageSize={tableState.pageSize} total={listTotal} onPageChange={setPageIndex} />
         {!isAppointment && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#176b87]/20 bg-[#e8f4f7]/60 px-4 py-3">
             <span className="text-xs text-[color:var(--muted)]">

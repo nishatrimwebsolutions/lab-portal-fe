@@ -10,10 +10,11 @@ import { AlertTriangle, Edit3, Eye, Plus, Trash2, Sparkles } from "lucide-react"
 import { PageHeader, StatusBadge, Button, Input, Select, Textarea, Field as UIField, Grid2, Card, cn, SearchableCombobox, ComboboxOption } from "@/components/ui/index";
 import { DataTable } from "@/components/tables/DataTable";
 import { ResultSection, ResultTable } from "@/components/laboratory/result-engine";
-import { useCreateSample, useCreateTest, useDeleteSample, useDeleteTest, useResults, useSample, useSamples, useTest, useTests, useUpdateSample, useUpdateTest } from "@/features/laboratory/hooks";
+import { useCreateSample, useCreateTest, useDeleteSample, useDeleteTest, useSample, useTest, useTestResults, useUpdateSample, useUpdateTest } from "@/features/laboratory/hooks";
 import { useTestMasters, useUpdateTestMasterMrp } from "@/features/test-masters/hooks";
 import { TestMrpInput } from "@/components/laboratory/TestMrpInput";
-import { useEntityList } from "@/features/crud/hooks";
+import { useEntityList, usePatientOptions } from "@/features/crud/hooks";
+import { usePagedList, useServerTableState } from "@/lib/query/use-paged-list";
 import { authService } from "@/lib/auth/auth-service";
 import { SubParameterSelect } from "@/components/laboratory/SubParameterSelect";
 import { formatPatientAgeLabel } from "@/lib/patient-age";
@@ -230,8 +231,10 @@ export function LabManager({ kind, path: pathProp }: Readonly<{ kind: Kind; path
   const canViewCreatedBy = isAdmin || isFranchise;
   const canManage = isAdmin || isFranchise || isTechnician;
   const franchisesList = useEntityList<Franchise>("franchises");
-  const patientsList = useEntityList<Patient>("patients");
-  const testMastersQuery = useTestMasters("", undefined, 2500);
+  // Patient and Test Master lists are only needed by the create/edit form.
+  const isFormView = path[0] === "new" || path[1] === "edit";
+  const patientsList = usePatientOptions(isFormView);
+  const testMastersQuery = useTestMasters("", undefined, 2500, undefined, isFormView);
 
   const franchiseOptions = useMemo(() => {
     const franchises = (franchisesList.data ?? []) as Franchise[];
@@ -289,8 +292,10 @@ export function LabManager({ kind, path: pathProp }: Readonly<{ kind: Kind; path
     }));
   }, [testMastersQuery.data]);
 
-  const sampleList = useSamples();
-  const testList = useTests();
+  const tableState = useServerTableState();
+  const isListView = !path.length;
+  const sampleList = usePagedList<Sample>("samples", "samples", tableState.params, isListView && kind === "samples");
+  const testList = usePagedList<Test>("tests", "tests", tableState.params, isListView && kind === "tests");
   const sampleDetail = useSample(kind === "samples" && path[0] && path[0] !== "new" ? path[0] : "");
   const testDetail = useTest(kind === "tests" && path[0] && path[0] !== "new" ? path[0] : "");
   
@@ -303,7 +308,7 @@ export function LabManager({ kind, path: pathProp }: Readonly<{ kind: Kind; path
   const deleteTest = useDeleteTest();
   const updateTestMasterMrp = useUpdateTestMasterMrp();
 
-  const results = useResults();
+  const results = useTestResults(kind === "tests" && path[0] && path[0] !== "new" ? path[0] : "");
   
   const isSample = kind === "samples";
   const list = isSample ? sampleList : testList;
@@ -438,11 +443,19 @@ export function LabManager({ kind, path: pathProp }: Readonly<{ kind: Kind; path
         />
         <DataTable
           columns={columns}
-          data={list.data}
+          data={list.data?.rows}
           isLoading={list.isLoading}
           isError={list.isError}
           searchable
           searchPlaceholder={`Search ${kind}...`}
+          pageSize={tableState.pageSize}
+          serverPagination={{
+            pageIndex: tableState.pageIndex,
+            total: list.data?.meta.total ?? 0,
+            onPageChange: tableState.setPageIndex,
+            search: tableState.search,
+            onSearchChange: tableState.setSearch,
+          }}
           emptyTitle={`No ${kind} found`}
         />
 
@@ -1069,7 +1082,7 @@ export function LabManager({ kind, path: pathProp }: Readonly<{ kind: Kind; path
       {!isSample && (
         <div className="mt-8">
           <ResultSection title="Results">
-            <ResultTable results={(results.data ?? []).filter((result) => result.testId === path[0])} />
+            <ResultTable results={results.data ?? []} />
           </ResultSection>
         </div>
       )}

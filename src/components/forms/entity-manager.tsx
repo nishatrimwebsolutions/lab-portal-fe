@@ -9,7 +9,10 @@ import { createColumnHelper } from "@tanstack/react-table";
 import { AlertTriangle, Edit3, Trash2, Eye, Plus, Building2, IndianRupee } from "lucide-react";
 import { PageHeader, StatusBadge, Button, Input, Select, Textarea, Field as UIField, Grid2, Card, SearchableCombobox } from "@/components/ui/index";
 import { DataTable } from "@/components/tables/DataTable";
+import { useQuery } from "@tanstack/react-query";
 import { useEntity, useEntityList, useEntityMutations, type Kind } from "@/features/crud/hooks";
+import { apiClient } from "@/lib/api/client";
+import { usePagedList, useServerTableState } from "@/lib/query/use-paged-list";
 import { authService } from "@/lib/auth/auth-service";
 import { useFranchise } from "@/lib/context/franchise-context";
 import { calculateAgeFromDob, formatPatientAgeLabel } from "@/lib/patient-age";
@@ -633,29 +636,27 @@ export function EntityManager({ kind, path: pathProp }: Readonly<{ kind: Kind; p
     }
   }, [kind, edit, isTechnician, id, router]);
 
-  const list = useEntityList<Entity>(kind);
+  // Patients can run into thousands, so their list is paged on the server; the other directories stay small.
+  const isPatients = kind === "patients";
+  const tableState = useServerTableState();
+  const fullList = useEntityList<Entity>(kind, !isPatients);
+  const patientPage = usePagedList<Entity>("patients", "patients", tableState.params, isPatients && !path.length);
   const detail = useEntity<Entity>(kind, id);
   const mutations = useEntityMutations<Entity>(kind);
   const franchisesList = useEntityList<Franchise>("franchises");
   const doctorsList = useEntityList<Doctor>("doctors");
 
-  // Dynamic franchise-scoped next sequential patient code (BL-01, BL-02...)
-  const getNextPatientCodeForFranchise = (targetFranchiseId?: string) => {
-    if (kind !== "patients") return "BL-01";
-    const patients = (list.data ?? []) as Patient[];
-    const franchiseId = targetFranchiseId || currentSession?.franchiseId;
-    const scopedPatients = franchiseId
-      ? patients.filter((p) => p.franchiseId === franchiseId)
-      : patients;
-    const count = scopedPatients.length;
-    const nextNum = count + 1;
-    const formatted = nextNum < 10 ? `0${nextNum}` : String(nextNum);
-    return `BL-${formatted}`;
+  // Preview of the next sequential patient code (BL-01, BL-02...) from the server; the server assigns the final code on save.
+  const fetchNextPatientCode = async (targetFranchiseId?: string) => {
+    const res = await apiClient.get<{ nextCode: string }>("/patients/next-code", { franchiseId: targetFranchiseId || undefined });
+    return res.data?.nextCode ?? "BL-01";
   };
-
-  const nextPatientCode = useMemo(() => {
-    return getNextPatientCodeForFranchise(currentSession?.franchiseId);
-  }, [kind, list.data, currentSession?.franchiseId]);
+  const nextCodeQuery = useQuery({
+    queryKey: ["patients", "next-code", currentSession?.franchiseId ?? ""],
+    queryFn: () => fetchNextPatientCode(currentSession?.franchiseId),
+    enabled: isPatients && isNew,
+  });
+  const nextPatientCode = nextCodeQuery.data ?? "";
 
   // Franchise-scoped doctors and all referral sources helper
   const getDoctorOptions = (franchiseId?: string) => {
@@ -1331,11 +1332,23 @@ export function EntityManager({ kind, path: pathProp }: Readonly<{ kind: Kind; p
         />
         <DataTable
           columns={columns as any}
-          data={list.data as any}
-          isLoading={list.isLoading}
-          isError={list.isError}
+          data={(isPatients ? patientPage.data?.rows : fullList.data) as any}
+          isLoading={isPatients ? patientPage.isLoading : fullList.isLoading}
+          isError={isPatients ? patientPage.isError : fullList.isError}
           searchable
           searchPlaceholder={`Search ${config.plural.toLowerCase()}...`}
+          {...(isPatients
+            ? {
+                pageSize: tableState.pageSize,
+                serverPagination: {
+                  pageIndex: tableState.pageIndex,
+                  total: patientPage.data?.meta.total ?? 0,
+                  onPageChange: tableState.setPageIndex,
+                  search: tableState.search,
+                  onSearchChange: tableState.setSearch,
+                },
+              }
+            : {})}
         />
 
         {confirmDeleteId && (
@@ -1568,8 +1581,9 @@ export function EntityManager({ kind, path: pathProp }: Readonly<{ kind: Kind; p
                                 }
                                 setFieldValue(field.name, selected);
                                 if (kind === "patients" && isNew && field.name === "franchiseId") {
-                                  const updatedCode = getNextPatientCodeForFranchise(selected);
-                                  setFieldValue("patientCode", updatedCode);
+                                  fetchNextPatientCode(selected)
+                                    .then((updatedCode) => setFieldValue("patientCode", updatedCode))
+                                    .catch(() => {});
                                 }
                               }}
                             >
